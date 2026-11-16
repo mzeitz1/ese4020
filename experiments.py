@@ -137,8 +137,8 @@ runs = {
     "knn_all3": nested(make_knn, KS, ALL3, clip=True),
 }
 probs = {"seed_rule": p_seed, **{k: v[0] for k, v in runs.items()}}
-names = {"seed_rule": "Seed rule", "lr_seed": "LR (seed)",
-         "lr_all3": "LR (all three)", "knn_all3": "kNN (all three)"}
+names = {"seed_rule": "Seed rule", "lr_seed": "Logistic regression, seed only",
+         "lr_all3": "Logistic regression, all three", "knn_all3": "Nearest neighbors, all three"}
 
 acc = {k: acc_games(y, p) for k, p in probs.items()}
 ll = {k: logloss_games(y, p) for k, p in probs.items() if k != "seed_rule"}
@@ -213,18 +213,16 @@ print(json.dumps(res, indent=2))
 def pct(v):
     return f"{100 * v:.1f}"
 
-lines = [r"\begin{tabular}{lcccc}", r"\toprule",
-         r"Method & Accuracy (\%) & Gap to seed rule (pts) & Log loss & Tuned setting \\", r"\midrule"]
+lines = [r"\begin{tabular}{lccc}", r"\toprule",
+         r"Method & Games picked right (\%) & Difference from seed rule & Log loss \\", r"\midrule"]
 for k, m in res["methods"].items():
     a = f"{pct(m['acc'])} [{pct(m['acc_boot_ci'][0])}, {pct(m['acc_boot_ci'][1])}]"
     gap = (f"{100 * m['acc_gap_vs_seed_rule']:+.1f} [{100 * m['acc_gap_boot_ci'][0]:+.1f}, "
            f"{100 * m['acc_gap_boot_ci'][1]:+.1f}]") if "acc_gap_boot_ci" in m else "--"
     lo = (f"{m['logloss']:.3f} [{m['logloss_boot_ci'][0]:.3f}, {m['logloss_boot_ci'][1]:.3f}]"
           if "logloss" in m else "--")
-    tuned = {"lr_seed": "C", "lr_all3": "C", "knn_all3": "k"}.get(k)
-    setting = f"${tuned} = {m['chosen_on_all_train']:g}$" if tuned else "--"
-    lines.append(f"{m['name']} & {a} & {gap} & {lo} & {setting} \\\\")
-lines += [r"\midrule", r"Coin flip & 50.0 & -- & 0.693 & -- \\", r"\bottomrule", r"\end{tabular}"]
+    lines.append(f"{m['name']} & {a} & {gap} & {lo} \\\\")
+lines += [r"\midrule", r"Coin flip & 50.0 & -- & 0.693 \\", r"\bottomrule", r"\end{tabular}"]
 with open(f"{OUT_DIR}/table.tex", "w") as f:
     f.write("\n".join(lines) + "\n")
 

@@ -61,7 +61,7 @@
       ]
     },
     "lr_seed": {
-      "name": "LR (seed)",
+      "name": "Logistic regression, seed only",
       "acc": 0.7151927437641723,
       "acc_se_seasons": 0.007861264156345166,
       "acc_boot_ci": [
@@ -93,7 +93,7 @@
       }
     },
     "lr_all3": {
-      "name": "LR (all three)",
+      "name": "Logistic regression, all three",
       "acc": 0.7124716553287982,
       "acc_se_seasons": 0.007355595576387543,
       "acc_boot_ci": [
@@ -130,7 +130,7 @@
       ]
     },
     "knn_all3": {
-      "name": "kNN (all three)",
+      "name": "Nearest neighbors, all three",
       "acc": 0.7129251700680272,
       "acc_se_seasons": 0.006486818316589698,
       "acc_boot_ci": [
