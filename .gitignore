@@ -3,3 +3,12 @@ data/*.csv
 __pycache__/
 .ipynb_checkpoints/
 .DS_Store
+.venv/
+
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/build.log

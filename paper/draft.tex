@@ -1,0 +1,146 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2026}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\graphicspath{{../results/}}
+
+\title{Beating the Bracket: Can Machine Learning\\Outpredict NCAA Tournament Seeds?}
+
+\author{%
+  Matthew \And Varun \\
+  University of Pennsylvania
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Every March, the NCAA men's basketball tournament seeds the teams in its field, and the simplest way to predict a game is to pick the better seed. We ask whether a model trained on past tournaments can beat that rule on tournaments it has never seen. We compare the seed rule with logistic regression on seed difference (our course baseline), logistic regression that also uses each team's regular-season win percentage and scoring margin, and $k$-nearest neighbors on the same three inputs. On 35 tournaments (1985--2019, 2,205 games), each scored by a model tuned and trained on the other tournaments, all four methods pick about 71\% of winners, and no model's accuracy differs from the seed rule's by more than its error bar. The models' advantage is in their probabilities: adding win percentage and scoring margin lowers log loss from 0.552 to 0.541, a small but clear gain. The final test on the 2021--2025 tournaments has not been run yet.
+\end{abstract}
+
+\section{Introduction}
+
+The tournament committee assigns each team a seed from 1 (strongest) to 16 within one of four regions, and in the first round the 1 seed plays the 16, the 2 plays the 15, and so on. Seeds are built from the same information a model would use: records, schedules and results. That makes ``the better seed wins'' a strong and free baseline. If a model trained on past tournaments cannot beat it, the model has learned nothing the committee did not already know.
+
+Our question is: \emph{on tournaments a model never saw, does logistic regression on seed difference, win percentage and scoring margin beat ``the better seed wins'' in accuracy and log loss?} Accuracy asks whether the model picks the right winner. Log loss asks whether its win probabilities are trustworthy, which matters to anyone filling out a bracket under uncertainty, since a 55\% favorite and a 95\% favorite call for different choices.
+
+We compare four methods: (1) the seed rule; (2) logistic regression on seed difference alone, the course baseline; (3) logistic regression on all three inputs with a ridge penalty; and (4) $k$-nearest neighbors ($k$NN) on the same inputs. All tuning is done by cross-validation that holds out whole tournaments, and the five most recent tournaments are kept aside as a final test set.
+
+\section{Data}
+
+\paragraph{Source.} We use the men's data from the Kaggle competition March Machine Learning Mania 2026~\citep{kaggle2026} (\url{https://www.kaggle.com/competitions/march-machine-learning-mania-2026/data}). Three files are used: tournament seeds (2,694 rows), tournament results (2,585 games, 1985--2025) and regular-season results (198,577 games). There was no 2020 tournament. The 2026 files contain seeds but no 2026 tournament results, so 2025 is the last usable season.
+
+\paragraph{Rows and inputs.} Each row is one tournament game. We drop the 66 First Four play-in games, which are always between teams with the same seed, leaving 2,519 games over 40 tournaments with no missing values. Each game is described by three inputs, each computed as team A minus team B: seed, regular-season win percentage, and average regular-season scoring margin (points scored minus points allowed per game). Only regular-season games from the same season are used, so nothing from the tournament leaks into the inputs. The label is 1 if team A won. Kaggle lists the winner first, so we randomly choose which team is A (random seed 42); team A wins 49.3\% of games.
+
+\paragraph{Split.} The split is by time. The five most recent tournaments (2021--2025, 314 games) are the final test set and have not been used. The 35 earlier tournaments (1985--2019, 2,205 games) are the training data for all tuning and model comparison in this draft. No tournament is ever split across training and evaluation.
+
+\section{Methods}
+
+\paragraph{Seed rule (reference).} Predict that the better (lower-numbered) seed wins. The 26 training games between equal seeds outside the First Four, all in the Final Four or later, get a prediction of 0.5 and count as half correct.
+
+\paragraph{Logistic regression on seed difference (course baseline).} One input, the seed difference, with an L2 (ridge) penalty. We search $C \in \{0.001, 0.01, 0.1, 1, 10, 100\}$, where $C$ is the inverse of the penalty strength.
+
+\paragraph{Logistic regression on all three inputs.} The same model and $C$ grid, with seed, win-percentage and scoring-margin differences as inputs.
+
+\paragraph{$k$-nearest neighbors on all three inputs.} The predicted probability that team A wins is the share of the $k$ most similar training games that team A won. We search $k \in \{5, 11, 25, 51, 101, 151, 201, 301\}$. Because small $k$ can produce probabilities of exactly 0 or 1, which give infinite log loss on a single wrong game, we clip $k$NN probabilities to $[0.01, 0.99]$.
+
+\paragraph{Tuning.} All three models standardize their inputs inside the model pipeline, so scaling is fit on training folds only. Hyperparameters ($C$ or $k$) are chosen by grouped $K$-fold cross-validation inside the training data, with one fold per tournament: each candidate is scored by its average log loss on each held-out tournament, using a model fit on the remaining tournaments, and the candidate with the lowest log loss is kept~\citep{james2021}. All models are fit with scikit-learn~\citep{pedregosa2011}.
+
+\section{Experimental setup}
+
+\paragraph{Metrics.} Accuracy is the share of games where the method's pick won, with equal-seed games counting as half for the seed rule. Log loss is $-\frac{1}{n}\sum_i [y_i \log p_i + (1-y_i)\log(1-p_i)]$, where $p_i$ is the predicted probability that team A wins. A coin flip scores 50\% accuracy and log loss $\log 2 \approx 0.693$. The seed rule makes hard picks, so it has no meaningful log loss.
+
+\paragraph{Validation.} Until the final test, every reported score comes from nested leave-one-tournament-out cross-validation on the 35 training tournaments. In each of the 35 outer folds, one tournament is held out; the hyperparameter is tuned by the inner cross-validation above on the other 34 tournaments; the model is refit on those 34 with the chosen setting; and it then predicts the held-out tournament. Every game therefore gets a prediction from a model whose tuning and training never saw that game's tournament.
+
+\paragraph{Error bars.} We report two kinds. The standard error across tournaments is the standard deviation of the 35 per-tournament scores divided by $\sqrt{35}$. The 95\% interval comes from a paired bootstrap over games~\citep{efron1993}: we resample the 2,205 games with replacement 2,000 times (random seed 42), score every method on the same resample, and take the 2.5th and 97.5th percentiles. Because the resamples are paired, we also get intervals for the \emph{difference} between a model and the seed rule (accuracy) or the baseline (log loss). A difference whose interval contains zero is a tie.
+
+\section{Preliminary results}
+
+Table~\ref{tab:results} and Figure~\ref{fig:results} give the cross-validated results on the 35 training tournaments.
+
+\begin{table}[t]
+  \caption{Cross-validated results on 35 training tournaments (1985--2019, 2,205 games). Each tournament is scored by a model tuned and trained on the other 34. Brackets are 95\% paired bootstrap intervals over games. The gap is the model's accuracy minus the seed rule's, in percentage points. Tuned settings are those chosen using all 35 tournaments. Standard errors across tournaments are 0.6 to 0.8 points for accuracy and about 0.007 for log loss.}
+  \label{tab:results}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \input{../results/table.tex}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{experiments.png}
+  \caption{Accuracy (A) and log loss (B) for each method, with 95\% paired bootstrap intervals over the 2,205 training games. All methods tie on accuracy. Logistic regression on all three inputs has the lowest log loss; its gain over the seed-only baseline is $-0.011$ (95\% interval $-0.017$ to $-0.004$).}
+  \label{fig:results}
+\end{figure}
+
+\paragraph{Baseline.} Logistic regression on seed difference picks 71.5\% of games correctly (standard error 0.8 points; 95\% interval 69.7\% to 73.4\%), against 71.4\% for the seed rule. The gap of 0.1 points (interval $-0.1$ to $+0.3$) is a tie, as it must be: with one input the model always picks the better seed, so it differs from the seed rule only on the 26 equal-seed games. Its value is a win probability for every seed gap, with log loss 0.552 against 0.693 for a coin flip (Figure~\ref{fig:baseline}). Cross-validation chose $C = 1$ in all 35 outer folds, and log loss is flat for $C \ge 0.1$, so the penalty barely matters.
+
+\paragraph{Adding win percentage and scoring margin.} The three-input logistic regression does not pick more winners: 71.2\%, a gap of $-0.2$ points to the seed rule (interval $-1.2$ to $+0.8$). It overrides the better seed in only 113 games (5.2\% of unequal-seed games), and it is right in 47.8\% of those, no better than a coin flip. Its probabilities are better, though: log loss falls to 0.541, and the paired gap to the baseline is $-0.011$ (interval $-0.017$ to $-0.004$), which excludes zero. The extra inputs help the model tell a close game from a mismatch even when they do not change who it picks. $C = 1$ was again chosen in every fold. The standardized coefficients are $-1.06$ for seed difference, $+0.65$ for scoring margin and $-0.26$ for win percentage. The negative win-percentage coefficient does not mean winning hurts: win percentage and scoring margin are strongly correlated (0.84 in the training data), and once margin is known, a high win percentage with a modest margin suggests a team that won many close games, which may partly reflect luck.
+
+\paragraph{$k$-nearest neighbors.} $k$NN also ties the seed rule on accuracy (71.3\%, gap $-0.1$ points, interval $-1.2$ to $+0.9$). Its log loss of 0.548 is not clearly better than the baseline's (gap $-0.003$, interval $-0.010$ to $+0.004$). Cross-validation preferred large neighborhoods ($k = 101$ in 19 folds and $k = 151$ in 16), meaning each prediction averages over about 5\% to 7\% of the training games; with $k = 5$ log loss was worse than a coin flip. A smooth model fits this problem better than a local one.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{baseline.png}
+  \caption{Baseline checkpoint figure. (A) Accuracy of the seed rule and the seed-only logistic regression, with 95\% intervals. (B) The better seed's actual win rate by seed gap (dot size is the number of games; gaps with at least 20 games), with the fitted seed-only logistic regression curve.}
+  \label{fig:baseline}
+\end{figure}
+
+\section{Remaining work}
+
+\paragraph{Experiments to run before Analysis Complete (30 November).}
+\begin{enumerate}
+  \item \textbf{Ablation of the inputs.} Fit logistic regression on seed plus scoring margin only, to check whether win percentage adds anything once margin is included, given their 0.84 correlation.
+  \item \textbf{Calibration.} Plot predicted probability against observed win rate in bins for the two logistic regressions and $k$NN, to show where the log-loss gain comes from.
+  \item \textbf{Where models disagree with seeds.} Break down the 113 overrides by seed gap and round, and check whether any group of games has a reliable edge.
+  \item \textbf{Final test.} Fix the final models (we expect both logistic regressions plus the seed rule), refit them on all 35 training tournaments with the tuned settings, and score them once on the 2021--2025 test set (314 games) with the same paired bootstrap. With about 314 games, the accuracy standard error will be near 2.5 points, so we expect accuracy to remain a tie and will focus on log loss.
+  \item \textbf{Data license.} Confirm the Kaggle competition's data license before the final submission.
+\end{enumerate}
+
+\paragraph{Outline of the remaining sections.}
+\begin{itemize}
+  \item \textbf{Analysis:} calibration plot, input ablation and the breakdown of overrides from items 1--3 above.
+  \item \textbf{Final test results:} one table with accuracy, log loss and paired intervals on 2021--2025, reported once, with a note on the unusual 2021 tournament (played in a single location; 62 games after the First Four because one game was a no-contest).
+  \item \textbf{Discussion and limitations:} why seeds are hard to beat (they already use the same information), the small number of tournaments, possible changes over 40 years (e.g., the shot clock and three-point line), and a model-based bracket for 2026 as an illustration only, since it cannot be scored.
+  \item \textbf{Conclusion:} answer the question in one paragraph.
+\end{itemize}
+
+\begin{ack}
+\textbf{AI-use statement.} The course permits AI assistance. We used Claude (Anthropic) to help write and debug the code and to draft text for this report. We reviewed the code, ran it ourselves, checked every number against the program output, and take responsibility for the content. Code: \url{https://github.com/mzeitz1/ese4020}.
+\end{ack}
+
+\begin{thebibliography}{9}
+\bibitem[Efron and Tibshirani(1993)]{efron1993}
+B.~Efron and R.~J. Tibshirani.
+\newblock \emph{An Introduction to the Bootstrap}.
+\newblock Chapman \& Hall, 1993.
+
+\bibitem[James et~al.(2021)]{james2021}
+G.~James, D.~Witten, T.~Hastie, and R.~Tibshirani.
+\newblock \emph{An Introduction to Statistical Learning}.
+\newblock Springer, 2nd edition, 2021.
+
+\bibitem[Kaggle(2026)]{kaggle2026}
+Kaggle.
+\newblock March Machine Learning Mania 2026.
+\newblock \url{https://www.kaggle.com/competitions/march-machine-learning-mania-2026}, 2026.
+
+\bibitem[Pedregosa et~al.(2011)]{pedregosa2011}
+F.~Pedregosa et~al.
+\newblock Scikit-learn: Machine learning in {P}ython.
+\newblock \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}

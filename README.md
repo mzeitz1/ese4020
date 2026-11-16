@@ -4,16 +4,22 @@ Final project for an undergraduate machine learning course at Penn (Matthew and 
 
 **Question.** On tournaments a model has never seen, does it pick men's NCAA tournament winners better than the simple rule "the better seed wins"?
 
-## Current status: baseline checkpoint
+## Current status: early paper draft (16 Nov)
 
-| Method | Games picked correctly | 95% interval |
+Scores from 35 tournaments (1985-2019, 2,205 games), each scored by a model tuned and trained on the other tournaments. Brackets are 95% paired bootstrap intervals.
+
+| Method | Games picked correctly | Log loss |
 |---|---|---|
-| Seed rule (better seed wins) | 71.4% | 69.6% to 73.4% |
-| Logistic regression on seed difference | 71.5% | 69.7% to 73.4% |
+| Seed rule (better seed wins) | 71.4% [69.6, 73.4] | n/a |
+| Logistic regression on seed difference (baseline) | 71.5% [69.7, 73.4] | 0.552 [0.533, 0.570] |
+| Logistic regression on seed, win %, scoring margin | 71.2% [69.3, 73.2] | 0.541 [0.521, 0.560] |
+| k-nearest neighbors on the same three inputs | 71.3% [69.4, 73.2] | 0.548 [0.531, 0.566] |
 
-The two are tied, as expected. The logistic regression's useful addition is a win probability for each game (log loss 0.552, versus 0.693 for a coin flip). Scores are from 35 tournaments (1985-2019), each scored by a model trained on the other tournaments. The 2021-2025 tournaments are held out as a final test set and have not been used yet.
+All four tie on accuracy. Adding win percentage and scoring margin gives better probabilities: log loss falls by 0.011 (95% interval 0.004 to 0.017) versus the baseline. A coin flip scores 0.693. The 2021-2025 tournaments are held out as a final test set and have not been used yet.
 
-![Baseline figure](results/baseline.png)
+The draft paper is in [`paper/draft.pdf`](paper/draft.pdf).
+
+![Results](results/experiments.png)
 
 ## How to reproduce
 
@@ -22,12 +28,14 @@ The two are tied, as expected. The logistic regression's useful addition is a wi
    - `MNCAATourneySeeds.csv`
    - `MNCAATourneyCompactResults.csv`
    - `MRegularSeasonCompactResults.csv`
-3. Install the packages and run the script (about one minute):
+3. Install the packages and run the scripts (about one minute each):
    ```
    pip install -r requirements.txt
    python baseline.py
+   python experiments.py
    ```
-4. The script writes `results/results.json` (all numbers) and `results/baseline.png` (the figure).
+4. `baseline.py` writes `results/results.json` and `results/baseline.png` (the baseline checkpoint). `experiments.py` writes `results/experiments.json`, `results/experiments.png` and `results/table.tex` (all four methods).
+5. To build the paper: `cd paper && latexmk -pdf draft.tex`.
 
 The data files are not included in this repository; download them from Kaggle as above.
 
@@ -40,11 +48,13 @@ The data files are not included in this repository; download them from Kaggle as
 5. On the remaining 35 tournaments, holds out one tournament at a time, tunes and trains the model on the rest, and scores the held-out one.
 6. Reports accuracy and log loss, with error bars across tournaments and from a bootstrap over games, and compares against the seed rule.
 
-## Next steps
+## Next steps (before 30 Nov)
 
-- Add win percentage and scoring margin to the logistic regression.
-- Add k-nearest neighbors, tuned the same way.
+- Ablation: logistic regression on seed plus scoring margin only.
+- Calibration plot for the probability models.
+- Break down the games where the models override the better seed.
 - Score the final models once on the 2021-2025 test set.
+- Confirm the Kaggle data license.
 
 ## AI use
 
