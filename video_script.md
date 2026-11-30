@@ -50,7 +50,7 @@ Matthew Zeitz and Varun Gupta. Target length: about 4:25, under the 5:00 hard li
 
 ## Slide 12: With these models, no.  (4:05–4:25)
 
-**Matthew:** So, can machine learning outpredict the seeds? With these models, no. They tie the seeds on picks, and scoring margin makes their probabilities only slightly better. The committee’s seeds already capture what these statistics know.
+**Matthew:** So, can machine learning outpredict the seeds? With these models, no. They tie the seeds on picks, and scoring margin makes their probabilities only slightly better. It seems the committee’s seeds already capture most of what these statistics know.
 
 **Both:** Thanks for watching!
 

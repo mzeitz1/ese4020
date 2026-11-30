@@ -6,22 +6,38 @@
     2019
   ],
   "corr_winpct_margin": 0.8381934016459517,
+  "corr_winpct_margin_ci": [
+    0.8238223668837904,
+    0.8523091980077072
+  ],
   "equal_seed_games": 26,
   "disagree_with_seed_rule": {
     "lr_seed_margin": {
       "games": 88,
       "share_of_unequal": 0.04038549793483249,
-      "model_right_share": 0.48863636363636365
+      "model_right_share": 0.48863636363636365,
+      "model_right_share_ci": [
+        0.38201138379657007,
+        0.6
+      ]
     },
     "lr_all3": {
       "games": 113,
       "share_of_unequal": 0.051858650757228085,
-      "model_right_share": 0.4778761061946903
+      "model_right_share": 0.4778761061946903,
+      "model_right_share_ci": [
+        0.3894736842105263,
+        0.5643779595350837
+      ]
     },
     "knn_all3": {
       "games": 133,
       "share_of_unequal": 0.06103717301514456,
-      "model_right_share": 0.48872180451127817
+      "model_right_share": 0.48872180451127817,
+      "model_right_share_ci": [
+        0.4014573712696758,
+        0.5737879316358562
+      ]
     }
   },
   "standardized_coefs": {

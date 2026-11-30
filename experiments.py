@@ -79,10 +79,19 @@ perm = {
 # Where the all-three model goes against the better seed (unequal seeds only)
 unequal = train.SeedDiff.values != 0
 p_seed = probs["seed_rule"]
+def tourn_boot(stat, n_boot=2000):
+    """95% interval for stat(index array) from resampling whole tournaments."""
+    rng = np.random.default_rng(prep.SEED)
+    idx_by = {s: np.flatnonzero(train.Season.values == s) for s in train_seasons}
+    vals = [stat(np.concatenate([idx_by[s] for s in rng.choice(train_seasons, len(train_seasons))]))
+            for _ in range(n_boot)]
+    return [float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))]
+
 def disagreement(k):
     differ = unequal & ((probs[k] > 0.5) != (p_seed > 0.5))
     return {"games": int(differ.sum()), "share_of_unequal": float(differ.sum() / unequal.sum()),
-            "model_right_share": float(acc[k][differ].mean())}
+            "model_right_share": float(acc[k][differ].mean()),
+            "model_right_share_ci": tourn_boot(lambda i: acc[k][i][differ[i]].mean())}
 
 coefs = {}
 for k in ["lr_seed_margin", "lr_all3"]:
@@ -94,6 +103,7 @@ res = {
     "train_games": len(train), "train_seasons": len(train_seasons),
     "train_season_range": [int(train_seasons[0]), int(train_seasons[-1])],
     "corr_winpct_margin": float(train.WinPctDiff.corr(train.MarginDiff)),
+    "corr_winpct_margin_ci": tourn_boot(lambda i: np.corrcoef(train.WinPctDiff.values[i], train.MarginDiff.values[i])[0, 1]),
     "equal_seed_games": int((~unequal).sum()),
     "disagree_with_seed_rule": {k: disagreement(k) for k in ["lr_seed_margin", "lr_all3", "knn_all3"]},
     "standardized_coefs": coefs,
