@@ -1,265 +1,265 @@
 """
-Beating the Bracket: experiments for the early paper draft.
+Beating the Bracket: cross-validated experiments on the 35 training tournaments.
 
-Compares four ways of picking NCAA men's tournament winners, all scored on
-tournaments the tuned model never saw (nested leave-one-season-out CV on the
-35 training tournaments, 1985-2019):
+Methods (see prep.py): the seed rule, and four models, each scored by nested
+leave-one-tournament-out cross-validation (a tournament is held out, the
+setting is chosen by leave-one-tournament-out CV on the other 34, the model is
+refit on those 34 and predicts the held-out tournament).
 
-  1. Seed rule            better seed wins; equal seeds count as half right
-  2. LR (seed)            logistic regression on seed difference (course baseline)
-  3. LR (all three)       logistic regression on seed, win-percentage and
-                          scoring-margin differences
-  4. kNN (all three)      k-nearest neighbors on the same three inputs
+Error bars: standard error across tournaments, and 95% paired bootstrap
+intervals two ways: resampling games, and resampling whole tournaments
+(stricter). Paired permutation tests on per-game log loss for the key
+comparisons.
 
-LR penalty C and kNN's k are each chosen by leave-one-season-out log loss on
-the training seasons of each outer fold. Inputs are standardized inside the
-pipeline, so scaling is fit on training folds only. The last five tournaments
-(2021-2025) are the final test set and are NOT used here.
+The 2021-2025 test set is NOT used here. This script also writes
+results/frozen_models.json: the settings each model will use on the test set.
 
-Usage:  put the three Kaggle CSVs in data/, then run  python experiments.py
-Output: results/experiments.json, results/table.tex, results/experiments.png
+Usage:  python experiments.py
+Output: results/cv.json, results/cv_table.tex, results/fig_cv.png,
+        results/fig_calibration.png, results/frozen_models.json
 """
 import json
 import os
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegression
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import StandardScaler
-from sklearn.pipeline import make_pipeline
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import prep
 
-DATA_DIR = "data"
-OUT_DIR = "results"
-SEED = 42
-N_TEST = 5
-N_BOOT = 2000
-CS = [1e-3, 1e-2, 1e-1, 1, 10, 100]          # LR: C = 1 / ridge penalty strength
-KS = [5, 11, 25, 51, 101, 151, 201, 301]     # kNN: number of neighbors
-EPS = 0.01                                   # kNN probabilities clipped to [EPS, 1-EPS]
-ALL3 = ["SeedDiff", "WinPctDiff", "MarginDiff"]
+OUT = "results"
+os.makedirs(OUT, exist_ok=True)
 
-os.makedirs(OUT_DIR, exist_ok=True)
-
-# ---------------------------------------------------------------- data
-# Same preparation as baseline.py.
-seeds = pd.read_csv(f"{DATA_DIR}/MNCAATourneySeeds.csv")
-tour = pd.read_csv(f"{DATA_DIR}/MNCAATourneyCompactResults.csv")
-reg = pd.read_csv(f"{DATA_DIR}/MRegularSeasonCompactResults.csv")
-
-seeds["SeedNum"] = seeds.Seed.str[1:3].astype(int)
-seeds["PlayIn"] = seeds.Seed.str.len() > 3
-seeds["SeedBase"] = seeds.Seed.str[:3]
-
-w = reg[["Season", "WTeamID", "WScore", "LScore"]].set_axis(["Season", "TeamID", "PF", "PA"], axis=1)
-l = reg[["Season", "LTeamID", "LScore", "WScore"]].set_axis(["Season", "TeamID", "PF", "PA"], axis=1)
-w["Win"], l["Win"] = 1, 0
-g = pd.concat([w, l])
-g["Margin"] = g.PF - g.PA
-team = (g.groupby(["Season", "TeamID"])
-         .agg(WinPct=("Win", "mean"), Margin=("Margin", "mean"))
-         .reset_index())
-
-df = tour[["Season", "DayNum", "WTeamID", "LTeamID"]].copy()
-for side in ["W", "L"]:
-    s = seeds.rename(columns={c: side + c for c in ["TeamID", "SeedNum", "PlayIn", "SeedBase"]})
-    df = df.merge(s[["Season", side + "TeamID", side + "SeedNum", side + "PlayIn", side + "SeedBase"]],
-                  on=["Season", side + "TeamID"], how="left")
-    t = team.rename(columns={c: side + c for c in ["TeamID", "WinPct", "Margin"]})
-    df = df.merge(t, on=["Season", side + "TeamID"], how="left")
-
-missing = df[["WSeedNum", "LSeedNum", "WWinPct", "LWinPct"]].isna().any(axis=1)
-first_four = df.WPlayIn & df.LPlayIn & (df.WSeedBase == df.LSeedBase)
-df = df[~missing & ~first_four].reset_index(drop=True)
-
-rng = np.random.default_rng(SEED)
-flip = rng.random(len(df)) < 0.5
-sign = np.where(flip, -1, 1)
-df["SeedDiff"] = sign * (df.WSeedNum - df.LSeedNum)
-df["WinPctDiff"] = sign * (df.WWinPct - df.LWinPct)
-df["MarginDiff"] = sign * (df.WMargin - df.LMargin)
-df["y"] = (~flip).astype(int)
-
-seasons = np.sort(df.Season.unique())
-test_seasons = seasons[-N_TEST:]
-train = df[~df.Season.isin(test_seasons)].reset_index(drop=True)
-train_seasons = np.sort(train.Season.unique())
+df, train, _ = prep.load()          # test set deliberately ignored
 y = train.y.values
+train_seasons = np.sort(train.Season.unique())
 
-# ---------------------------------------------------------------- helpers
-def logloss_games(yv, p):
-    return -(yv * np.log(p) + (1 - yv) * np.log(1 - p))
 
-def acc_games(yv, p):  # p = 0.5 counts as half correct
-    return np.where(p == 0.5, 0.5, ((p > 0.5) == (yv == 1)).astype(float))
-
-def make_lr(C):
-    return make_pipeline(StandardScaler(), LogisticRegression(C=C))
-
-def make_knn(k):
-    return make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=k))
-
-def predict(maker, setting, cols, tr, va, clip):
-    m = maker(setting).fit(tr[cols], tr.y)
-    p = m.predict_proba(va[cols])[:, 1]
-    return np.clip(p, EPS, 1 - EPS) if clip else p
-
-def choose(maker, grid, cols, d, clip):
-    """Pick the grid value with the lowest leave-one-season-out log loss on d."""
+def choose(kind, cols, d):
+    """Setting with the lowest leave-one-tournament-out log loss on d."""
     curve = {}
-    for v in grid:
+    for v in prep.grid(kind):
         tot = 0.0
         for s in d.Season.unique():
             tr, va = d[d.Season != s], d[d.Season == s]
-            tot += logloss_games(va.y.values, predict(maker, v, cols, tr, va, clip)).sum()
+            tot += prep.ll_games(va.y.values, prep.fit_predict(kind, v, cols, tr, va)).sum()
         curve[v] = tot / len(d)
     return min(curve, key=curve.get), curve
 
-def nested(maker, grid, cols, clip=False):
-    """Outer loop: hold out one season, tune on the other 34, predict the held-out one."""
+
+def nested(kind, cols):
     oof = np.zeros(len(train))
     chosen = {}
     for s in train_seasons:
         tr_idx, va_idx = (train.Season != s).values, (train.Season == s).values
-        best, _ = choose(maker, grid, cols, train[tr_idx], clip)
+        best, _ = choose(kind, cols, train[tr_idx])
         chosen[int(s)] = best
-        oof[va_idx] = predict(maker, best, cols, train[tr_idx], train[va_idx], clip)
-    final, curve = choose(maker, grid, cols, train, clip)
+        oof[va_idx] = prep.fit_predict(kind, best, cols, train[tr_idx], train[va_idx])
+    final, curve = choose(kind, cols, train)
     return oof, chosen, final, curve
 
-# ---------------------------------------------------------------- run
-p_seed = np.where(train.SeedDiff < 0, 1.0, np.where(train.SeedDiff > 0, 0.0, 0.5))
-runs = {
-    "lr_seed": nested(make_lr, CS, ["SeedDiff"]),
-    "lr_all3": nested(make_lr, CS, ALL3),
-    "knn_all3": nested(make_knn, KS, ALL3, clip=True),
-}
-probs = {"seed_rule": p_seed, **{k: v[0] for k, v in runs.items()}}
-names = {"seed_rule": "Seed rule", "lr_seed": "Logistic regression, seed only",
-         "lr_all3": "Logistic regression, all three", "knn_all3": "Nearest neighbors, all three"}
 
-acc = {k: acc_games(y, p) for k, p in probs.items()}
-ll = {k: logloss_games(y, p) for k, p in probs.items() if k != "seed_rule"}
+runs = {k: nested(kind, cols) for k, (kind, cols) in prep.MODELS.items()}
+probs = {"seed_rule": prep.seed_rule(train), **{k: v[0] for k, v in runs.items()}}
+acc, ll = prep.scores(y, probs)
 
-# Spread across the 35 held-out seasons
-per = pd.DataFrame({"Season": train.Season,
-                    **{f"acc_{k}": v for k, v in acc.items()},
+per = pd.DataFrame({"Season": train.Season, **{f"acc_{k}": v for k, v in acc.items()},
                     **{f"ll_{k}": v for k, v in ll.items()}}).groupby("Season").mean()
 se = lambda col: float(per[col].std(ddof=1) / np.sqrt(len(per)))
+ci = prep.intervals(acc, ll, train.Season.values)
 
-# Paired bootstrap over games: every method is scored on the same resampled games.
-brng = np.random.default_rng(SEED)
-n = len(train)
-B = {f"acc_{k}": [] for k in acc} | {f"ll_{k}": [] for k in ll}
-B |= {f"gapacc_{k}": [] for k in runs} | {f"gapll_{k}": [] for k in ["lr_all3", "knn_all3"]}
-for _ in range(N_BOOT):
-    i = brng.integers(0, n, n)
-    for k in acc:
-        B[f"acc_{k}"].append(acc[k][i].mean())
-    for k in ll:
-        B[f"ll_{k}"].append(ll[k][i].mean())
-    for k in runs:       # accuracy gap to the seed rule
-        B[f"gapacc_{k}"].append(acc[k][i].mean() - acc["seed_rule"][i].mean())
-    for k in ["lr_all3", "knn_all3"]:  # log-loss gap to the baseline LR (negative = better)
-        B[f"gapll_{k}"].append(ll[k][i].mean() - ll["lr_seed"][i].mean())
-ci = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
+perm = {
+    "lr_all3_vs_lr_seed": prep.permutation_p(ll["lr_all3"] - ll["lr_seed"]),
+    "lr_seed_margin_vs_lr_seed": prep.permutation_p(ll["lr_seed_margin"] - ll["lr_seed"]),
+    "lr_all3_vs_lr_seed_margin": prep.permutation_p(ll["lr_all3"] - ll["lr_seed_margin"]),
+    "knn_all3_vs_lr_seed": prep.permutation_p(ll["knn_all3"] - ll["lr_seed"]),
+}
 
-lr_all3_final = make_lr(runs["lr_all3"][2]).fit(train[ALL3], train.y)
-coefs = dict(zip(ALL3, lr_all3_final[-1].coef_[0].round(3).tolist()))
-
-# Where do the three-input models go against the better seed? (unequal-seed games only)
+# Where the all-three model goes against the better seed (unequal seeds only)
+unequal = train.SeedDiff.values != 0
+p_seed = probs["seed_rule"]
 def disagreement(k):
-    unequal = train.SeedDiff.values != 0
     differ = unequal & ((probs[k] > 0.5) != (p_seed > 0.5))
-    return {"games": int(differ.sum()), "share_of_unequal_seed_games": float(differ.sum() / unequal.sum()),
-            "model_correct_share": float(acc[k][differ].mean()) if differ.any() else None}
+    return {"games": int(differ.sum()), "share_of_unequal": float(differ.sum() / unequal.sum()),
+            "model_right_share": float(acc[k][differ].mean())}
+
+coefs = {}
+for k in ["lr_seed_margin", "lr_all3"]:
+    kind, cols = prep.MODELS[k]
+    m = prep.make(kind, runs[k][2]).fit(train[cols], train.y)
+    coefs[k] = dict(zip(cols, m[-1].coef_[0].round(3).tolist()))
 
 res = {
-    "corr_winpct_margin_train": float(train.WinPctDiff.corr(train.MarginDiff)),
-    "disagree_with_seed_rule": {k: disagreement(k) for k in ["lr_all3", "knn_all3"]},
-    "train_games": n, "train_seasons": len(train_seasons),
+    "train_games": len(train), "train_seasons": len(train_seasons),
     "train_season_range": [int(train_seasons[0]), int(train_seasons[-1])],
-    "test_seasons_untouched": [int(s) for s in test_seasons],
-    "test_games_untouched": int(df.Season.isin(test_seasons).sum()),
-    "C_grid": CS, "k_grid": KS, "knn_prob_clip": EPS,
-    "lr_all3_standardized_coefs": coefs,
+    "corr_winpct_margin": float(train.WinPctDiff.corr(train.MarginDiff)),
+    "equal_seed_games": int((~unequal).sum()),
+    "disagree_with_seed_rule": {k: disagreement(k) for k in ["lr_seed_margin", "lr_all3", "knn_all3"]},
+    "standardized_coefs": coefs,
+    "permutation_p_logloss": perm,
+    "logloss_gap_all3_vs_seed_margin": float(ll["lr_all3"].mean() - ll["lr_seed_margin"].mean()),
+    "logloss_gap_all3_vs_seed_margin_ci": {lv: ci[lv]["llgap_all3_vs_seedmargin"] for lv in ci},
     "methods": {},
 }
-for k in probs:
-    m = {"name": names[k],
-         "acc": float(acc[k].mean()), "acc_se_seasons": se(f"acc_{k}"), "acc_boot_ci": ci(B[f"acc_{k}"])}
-    if k in ll:
-        m |= {"logloss": float(ll[k].mean()), "logloss_se_seasons": se(f"ll_{k}"),
-              "logloss_boot_ci": ci(B[f"ll_{k}"])}
-    if k in runs:
+for k in prep.ORDER:
+    m = {"name": prep.NAMES[k], "acc": float(acc[k].mean()), "acc_se": se(f"acc_{k}"),
+         "acc_ci": {lv: ci[lv][f"acc_{k}"] for lv in ci}}
+    if k != "seed_rule":
         _, chosen, final, curve = runs[k]
         m |= {"acc_gap_vs_seed_rule": float(acc[k].mean() - acc["seed_rule"].mean()),
-              "acc_gap_boot_ci": ci(B[f"gapacc_{k}"]),
+              "acc_gap_ci": {lv: ci[lv][f"accgap_{k}"] for lv in ci},
+              "logloss": float(ll[k].mean()), "logloss_se": se(f"ll_{k}"),
+              "logloss_ci": {lv: ci[lv][f"ll_{k}"] for lv in ci},
               "chosen_per_outer_fold": {str(a): int(b) for a, b in pd.Series(chosen).value_counts().items()},
               "chosen_on_all_train": final,
-              "loso_logloss_by_setting": {str(a): float(b) for a, b in curve.items()}}
-    if k in ["lr_all3", "knn_all3"]:
-        m |= {"logloss_gap_vs_lr_seed": float(ll[k].mean() - ll["lr_seed"].mean()),
-              "logloss_gap_boot_ci": ci(B[f"gapll_{k}"])}
+              "cv_logloss_by_setting": {str(a): float(b) for a, b in curve.items()}}
+        if k != "lr_seed":
+            m |= {"logloss_gap_vs_baseline": float(ll[k].mean() - ll["lr_seed"].mean()),
+                  "logloss_gap_ci": {lv: ci[lv][f"llgap_{k}"] for lv in ci}}
     res["methods"][k] = m
 
-with open(f"{OUT_DIR}/experiments.json", "w") as f:
+with open(f"{OUT}/cv.json", "w") as f:
     json.dump(res, f, indent=2)
-print(json.dumps(res, indent=2))
 
-# ---------------------------------------------------------------- LaTeX table
-def pct(v):
-    return f"{100 * v:.1f}"
+# Settings frozen for the one-time test (chosen on all 35 training tournaments)
+frozen = {"note": "Frozen before the test set was used. Primary comparison: logistic regression "
+                  "on all three inputs vs. the seed-only baseline, on log loss; accuracy vs. the seed rule.",
+          "models": {k: {"kind": kind, "inputs": cols, "setting": runs[k][2]}
+                     for k, (kind, cols) in prep.MODELS.items()}}
+with open(f"{OUT}/frozen_models.json", "w") as f:
+    json.dump(frozen, f, indent=2)
 
-lines = [r"\begin{tabular}{lccc}", r"\toprule",
-         r"Method & Games picked right (\%) & Difference from seed rule & Log loss \\", r"\midrule"]
-for k, m in res["methods"].items():
-    a = f"{pct(m['acc'])} [{pct(m['acc_boot_ci'][0])}, {pct(m['acc_boot_ci'][1])}]"
-    gap = (f"{100 * m['acc_gap_vs_seed_rule']:+.1f} [{100 * m['acc_gap_boot_ci'][0]:+.1f}, "
-           f"{100 * m['acc_gap_boot_ci'][1]:+.1f}]") if "acc_gap_boot_ci" in m else "--"
-    lo = (f"{m['logloss']:.3f} [{m['logloss_boot_ci'][0]:.3f}, {m['logloss_boot_ci'][1]:.3f}]"
-          if "logloss" in m else "--")
-    lines.append(f"{m['name']} & {a} & {gap} & {lo} \\\\")
-lines += [r"\midrule", r"Coin flip & 50.0 & -- & 0.693 \\", r"\bottomrule", r"\end{tabular}"]
-with open(f"{OUT_DIR}/table.tex", "w") as f:
-    f.write("\n".join(lines) + "\n")
 
-# ---------------------------------------------------------------- figure
-BLUE, GRAY, INK, INK2, GRID = "#2a78d6", "#8a8984", "#0b0b0b", "#52514e", "#e6e5e1"
+# ---------------------------------------------------------------- table
+def results_table(r, level, path, caption_note=""):
+    pct = lambda v: f"{100 * v:.1f}"
+    def row(k):
+        m = r["methods"][k]
+        a = f"{pct(m['acc'])} [{pct(m['acc_ci'][level][0])}, {pct(m['acc_ci'][level][1])}]"
+        g = (f"{100 * m['acc_gap_vs_seed_rule']:+.1f} [{100 * m['acc_gap_ci'][level][0]:+.1f}, "
+             f"{100 * m['acc_gap_ci'][level][1]:+.1f}]") if "acc_gap_ci" in m else "--"
+        lo = (f"{m['logloss']:.3f} [{m['logloss_ci'][level][0]:.3f}, {m['logloss_ci'][level][1]:.3f}]"
+              if "logloss" in m else "--")
+        lg = (f"{m['logloss_gap_vs_baseline']:+.3f} [{m['logloss_gap_ci'][level][0]:+.3f}, "
+              f"{m['logloss_gap_ci'][level][1]:+.3f}]") if "logloss_gap_ci" in m else "--"
+        return [a, g, lo, lg]
+    short = {"seed_rule": "Seed rule", "lr_seed": r"\quad Seed only (baseline)",
+             "lr_seed_margin": r"\quad Seed + margin", "lr_all3": r"\quad All three",
+             "knn_all3": r"\quad All three"}
+    L = [r"\begin{tabular}{lcccc}", r"\toprule",
+         r" & Accuracy & Accuracy minus & Log loss & Log loss minus \\",
+         r"Method & (\%) & seed rule (pts) & & baseline \\", r"\midrule"]
+    L.append(f"Seed rule & {' & '.join(row('seed_rule'))} \\\\")
+    L.append(r"\textit{Logistic regression} &&&& \\")
+    for k in ["lr_seed", "lr_seed_margin", "lr_all3"]:
+        L.append(f"{short[k]} & {' & '.join(row(k))} \\\\")
+    L.append(r"\textit{Nearest neighbors} &&&& \\")
+    L.append(f"{short['knn_all3']} & {' & '.join(row('knn_all3'))} \\\\")
+    L += [r"\midrule", r"Coin flip & 50.0 & -- & 0.693 & -- \\", r"\bottomrule", r"\end{tabular}"]
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
+
+results_table(res, "tourn", f"{OUT}/cv_table.tex")
+
+# ---------------------------------------------------------------- figures
+BLUE, GRAY, ORANGE, INK, INK2, GRID = "#2a78d6", "#8a8984", "#d9822b", "#0b0b0b", "#52514e", "#e6e5e1"
 plt.rcParams.update({"font.size": 10, "axes.edgecolor": INK2, "axes.labelcolor": INK2,
                      "xtick.color": INK2, "ytick.color": INK2})
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.6))
-order = ["seed_rule", "lr_seed", "lr_all3", "knn_all3"]
-for r, k in enumerate(order):
-    m = res["methods"][k]
-    col = GRAY if k == "seed_rule" else BLUE
-    lo, hi = m["acc_boot_ci"]
-    a1.plot([lo, hi], [r, r], color=col, lw=2, solid_capstyle="round")
-    a1.plot(m["acc"], r, "o", ms=8, color=col, mec="white", mew=1.5)
-    a1.text(hi + 0.003, r, f"{m['acc']:.1%}", va="center", color=INK, fontsize=9)
-    if "logloss" in m:
-        lo, hi = m["logloss_boot_ci"]
-        a2.plot([lo, hi], [r, r], color=col, lw=2, solid_capstyle="round")
-        a2.plot(m["logloss"], r, "o", ms=8, color=col, mec="white", mew=1.5)
-        a2.text(hi + 0.003, r, f"{m['logloss']:.3f}", va="center", color=INK, fontsize=9)
-    else:
-        a2.text(0.505, r, "no probabilities", va="center", color=INK2, fontsize=8.5)
-for ax in (a1, a2):
-    ax.set_yticks(range(len(order)), [names[k] for k in order])
-    ax.set_ylim(len(order) - 0.4, -0.6)
-    ax.grid(axis="x", color=GRID, lw=0.8)
+LABEL = {"seed_rule": "Seed rule", "lr_seed": "LR: seed only (baseline)", "lr_seed_margin": "LR: seed + margin",
+         "lr_all3": "LR: all three", "knn_all3": "Nearest neighbors: all three"}
+
+
+def interval_figure(r, level, path, xl_acc, xl_ll, title_suffix):
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.4))
+    for row_i, k in enumerate(prep.ORDER):
+        m = r["methods"][k]
+        col = GRAY if k == "seed_rule" else BLUE
+        lo, hi = m["acc_ci"][level]
+        a1.plot([lo, hi], [row_i, row_i], color=col, lw=2, solid_capstyle="round")
+        a1.plot(m["acc"], row_i, "o", ms=7, color=col, mec="white", mew=1.5)
+        a1.text(hi + 0.004, row_i, f"{m['acc']:.1%}", va="center", color=INK, fontsize=8.5)
+        if "logloss" in m:
+            lo, hi = m["logloss_ci"][level]
+            a2.plot([lo, hi], [row_i, row_i], color=col, lw=2, solid_capstyle="round")
+            a2.plot(m["logloss"], row_i, "o", ms=7, color=col, mec="white", mew=1.5)
+            a2.text(hi + 0.003, row_i, f"{m['logloss']:.3f}", va="center", color=INK, fontsize=8.5)
+        else:
+            a2.text(xl_ll[0] + 0.003, row_i, "gives picks, not probabilities", va="center", color=INK2, fontsize=8)
+    for ax in (a1, a2):
+        ax.set_yticks(range(len(prep.ORDER)), [LABEL[k] for k in prep.ORDER])
+        ax.set_ylim(len(prep.ORDER) - 0.4, -0.6)
+        ax.grid(axis="x", color=GRID, lw=0.8)
+        ax.set_axisbelow(True)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    a1.set_xlim(*xl_acc)
+    a1.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+    a1.set_xlabel("Share of games picked correctly (95% interval)")
+    a1.set_title(f"A. Accuracy, higher is better{title_suffix}", loc="left", color=INK, fontsize=10.5)
+    a2.set_xlim(*xl_ll)
+    a2.set_xlabel("Log loss (95% interval); coin flip = 0.693")
+    a2.set_title(f"B. Log loss, lower is better{title_suffix}", loc="left", color=INK, fontsize=10.5)
+    a2.tick_params(labelleft=False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200, facecolor="white")
+    plt.close(fig)
+
+interval_figure(res, "tourn", f"{OUT}/fig_cv.png", (0.64, 0.79), (0.49, 0.61), "")
+
+# Calibration figure: (A) seed gap vs win rate with the baseline curve, (B) predicted vs actual
+fig, (b1, b2) = plt.subplots(1, 2, figsize=(11, 4.0))
+tr = train.assign(gap=train.SeedDiff.abs(), better_won=np.where(train.SeedDiff < 0, train.y, 1 - train.y))
+obs = tr[tr.gap > 0].groupby("gap").better_won.agg(["mean", "size"])
+obs = obs[obs["size"] >= 20]
+base = prep.make("lr", runs["lr_seed"][2]).fit(train[["SeedDiff"]], train.y)
+gaps = np.arange(1, 16)
+b1.plot(gaps, base.predict_proba(pd.DataFrame({"SeedDiff": -gaps}))[:, 1], color=BLUE, lw=2,
+        label="Baseline model's prediction")
+b1.scatter(obs.index, obs["mean"], s=np.clip(obs["size"] / 2.5, 18, 120), color=GRAY, edgecolor="white",
+           linewidth=1.5, zorder=3, label="Actual win rate (dot size = games)")
+b1.axhline(0.5, color=INK2, lw=1, ls=":")
+b1.set_xlim(0.3, 15.7)
+b1.set_ylim(0.35, 1.05)
+b1.set_xticks(gaps)
+b1.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+b1.set_xlabel("Seed gap (e.g. 1 vs 16 = 15)")
+b1.set_ylabel("Better seed's win rate")
+b1.set_title("A. Bigger seed gap, safer favorite", loc="left", color=INK, fontsize=10.5)
+b1.legend(frameon=False, fontsize=8.5, loc="lower right")
+
+edges = np.linspace(0, 1, 11)
+calib = {}
+for k, col, off in [("lr_seed", GRAY, -0.006), ("lr_all3", BLUE, 0.006)]:
+    p = probs[k]
+    b = np.clip(np.digitize(p, edges) - 1, 0, 9)
+    rows = []
+    for j in range(10):
+        msk = b == j
+        if msk.sum() >= 20:
+            pr, ob, nn = p[msk].mean(), y[msk].mean(), int(msk.sum())
+            rows.append((pr, ob, nn))
+            half = 1.96 * np.sqrt(ob * (1 - ob) / nn)
+            b2.errorbar(pr + off, ob, yerr=half, fmt="o", color=col, ms=5, capsize=0, lw=1.2,
+                        label=LABEL[k] if j == next(i for i in range(10) if (b == i).sum() >= 20) else None)
+    calib[k] = rows
+b2.plot([0, 1], [0, 1], color=INK2, lw=1, ls=":", label="Perfect calibration")
+b2.set_xlim(0, 1)
+b2.set_ylim(0, 1)
+b2.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+b2.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+b2.set_xlabel("Predicted chance that team A wins (bins of 10 points)")
+b2.set_ylabel("How often team A actually won")
+b2.set_title("B. Predicted vs. actual (95% intervals)", loc="left", color=INK, fontsize=10.5)
+b2.legend(frameon=False, fontsize=8.5, loc="upper left")
+for ax in (b1, b2):
+    ax.grid(color=GRID, lw=0.8)
     ax.set_axisbelow(True)
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-a1.set_xlim(0.66, 0.77)
-a1.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-a1.set_xlabel("Share of games picked correctly (95% interval)")
-a1.set_title("A. Accuracy (higher is better)", loc="left", color=INK, fontsize=11)
-a2.set_xlim(0.50, 0.60)
-a2.set_xlabel("Log loss (95% interval); coin flip = 0.693")
-a2.set_title("B. Log loss (lower is better)", loc="left", color=INK, fontsize=11)
-a2.tick_params(labelleft=False)
 fig.tight_layout()
-fig.savefig(f"{OUT_DIR}/experiments.png", dpi=200, facecolor="white")
+fig.savefig(f"{OUT}/fig_calibration.png", dpi=200, facecolor="white")
+
+res["calibration_bins"] = {k: [[round(a, 3), round(b, 3), c] for a, b, c in v] for k, v in calib.items()}
+with open(f"{OUT}/cv.json", "w") as f:
+    json.dump(res, f, indent=2)
+print(json.dumps(res, indent=2))

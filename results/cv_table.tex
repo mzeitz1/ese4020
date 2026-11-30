@@ -1,0 +1,16 @@
+\begin{tabular}{lcccc}
+\toprule
+ & Accuracy & Accuracy minus & Log loss & Log loss minus \\
+Method & (\%) & seed rule (pts) & & baseline \\
+\midrule
+Seed rule & 71.4 [70.0, 72.9] & -- & -- & -- \\
+\textit{Logistic regression} &&&& \\
+\quad Seed only (baseline) & 71.5 [70.0, 73.1] & +0.1 [-0.1, +0.3] & 0.552 [0.538, 0.564] & -- \\
+\quad Seed + margin & 71.5 [70.0, 73.1] & +0.1 [-0.8, +1.0] & 0.542 [0.528, 0.555] & -0.009 [-0.015, -0.004] \\
+\quad All three & 71.2 [69.9, 72.7] & -0.2 [-1.1, +0.7] & 0.541 [0.526, 0.554] & -0.011 [-0.017, -0.005] \\
+\textit{Nearest neighbors} &&&& \\
+\quad All three & 71.3 [70.0, 72.6] & -0.1 [-1.3, +1.0] & 0.548 [0.536, 0.560] & -0.003 [-0.010, +0.003] \\
+\midrule
+Coin flip & 50.0 & -- & 0.693 & -- \\
+\bottomrule
+\end{tabular}

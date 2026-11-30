@@ -1,0 +1,38 @@
+{
+  "note": "Frozen before the test set was used. Primary comparison: logistic regression on all three inputs vs. the seed-only baseline, on log loss; accuracy vs. the seed rule.",
+  "models": {
+    "lr_seed": {
+      "kind": "lr",
+      "inputs": [
+        "SeedDiff"
+      ],
+      "setting": 1
+    },
+    "lr_seed_margin": {
+      "kind": "lr",
+      "inputs": [
+        "SeedDiff",
+        "MarginDiff"
+      ],
+      "setting": 1
+    },
+    "lr_all3": {
+      "kind": "lr",
+      "inputs": [
+        "SeedDiff",
+        "WinPctDiff",
+        "MarginDiff"
+      ],
+      "setting": 1
+    },
+    "knn_all3": {
+      "kind": "knn",
+      "inputs": [
+        "SeedDiff",
+        "WinPctDiff",
+        "MarginDiff"
+      ],
+      "setting": 151
+    }
+  }
+}
