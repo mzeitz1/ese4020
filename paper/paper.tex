@@ -16,7 +16,7 @@
 \graphicspath{{../results/}}
 \usepackage[font=small,labelfont=bf,margin=1.5em,skip=6pt]{caption}
 
-\newcommand{\videolink}{\href{https://docs.google.com/videos/d/1ygB9uaCAras6MKRps3CYG-YnH2zYTVsCUTemkXL9KEk/play?usp=sharing}{\texttt{docs.google.com/videos/d/1ygB9uaCAras6MKRps3CYG-YnH2zYTVsCUTemkXL9KEk}}}
+\newcommand{\videolink}{\href{https://docs.google.com/videos/d/1gJzxU17ioruWUt3ROEHuWr8b1tSKpVLAVmF7ettHCcQ/play?usp=sharing}{\texttt{docs.google.com/videos/d/1gJzxU17ioruWUt3ROEHuWr8b1tSKpVLAVmF7ettHCcQ}}}
 
 \title{Beating the Bracket: Can Machine Learning\\Outpredict NCAA Tournament Seeds?}
 
@@ -34,7 +34,7 @@
 
 \vspace{-1.2em}
 \begin{center}
-\small Five-minute video: \videolink \qquad Code: \url{https://github.com/mzeitz1/ese4020}
+\small Video: \videolink \qquad Code: \url{https://github.com/mzeitz1/ese4020}
 \end{center}
 \vspace{0.4em}
 
@@ -129,7 +129,7 @@ Seeds have long been studied as predictors. \citet{boulier1999} found that tourn
 
 \section{Conclusion}
 
-Can a model trained on past tournaments pick NCAA tournament winners better than ``the better seed wins''? For the models we tried, no. In cross-validation over 35 tournaments and on five tournaments held out until the end, logistic regression and nearest neighbors using seeds, scoring margin and win percentage all tie the seed rule at about 71\% accuracy, because they almost never disagree with the seeds and are right only about half the time when they do. The one thing the extra inputs add is slightly better win probabilities, mostly from scoring margin: a log-loss gain of 0.011 in cross-validation that survives resampling whole tournaments, but that five test tournaments are too few to confirm. This suggests the committee's seeds already capture most of what these simple statistics know.
+Can a model trained on past tournaments pick NCAA tournament winners better than ``the better seed wins''? For the models we tried, no. In cross-validation over 35 tournaments and on five tournaments held out until the end, logistic regression and nearest neighbors using seeds, scoring margin and win percentage all tie the seed rule at about 71\% accuracy, because they almost never disagree with the seeds and are right only about half the time when they do. The one thing the extra inputs add is slightly better win probabilities, mostly from scoring margin: a log-loss gain of 0.011 in cross-validation that survives resampling whole tournaments, but that five test tournaments are too few to confirm. This suggests the committee's seeds already capture most of what these simple statistics know. A natural next step is to add inputs the seeds may not fully reflect, such as strength of schedule, betting-market point spreads or late-season form, and to test on more tournaments as they are played, so that a gain the size of ours could be confirmed or ruled out.
 
 \begin{ack}
 \textbf{Contributions.} Matthew Zeitz and Varun Gupta worked together on every part of the project in joint sessions: choosing the question, preparing the data, writing and running the code, analyzing the results, writing this paper and making the video. \textbf{Use of AI.} We used Claude (Anthropic) as an assistant at every stage, to help write and debug our Python code, make the figures and tables, and draft and edit the text of this paper and our video script. We made the research decisions ourselves and oversaw every step. We ran all experiments ourselves and checked every number in this paper against our program's output and every reference against its source.
