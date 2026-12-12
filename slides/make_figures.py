@@ -51,7 +51,7 @@ for ax, res, lvl, title in [(axs[0], cv, "tourn", "Cross-validation, 1985–2019
         mm = res["methods"][k]; gain = -mm["logloss_gap_vs_baseline"]; lo, hi = [-x for x in mm["logloss_gap_ci"][lvl]][::-1]
         real = lo > 0; col = OR if real else MUTED
         ax.plot([lo, hi], [i, i], color=col, lw=5, solid_capstyle="round"); ax.scatter([gain], [i], s=200, color=col, zorder=3)
-        ax.text(hi + 0.0015, i, "real gain" if real else "tie", va="center", fontsize=20, color=col, fontweight="bold")
+        ax.text(hi + 0.0015, i, "gain shown" if real else "not shown", va="center", fontsize=20, color=col, fontweight="bold")
     ax.axvline(0, color=INK, lw=2); ax.set_title(title, fontsize=22, color=INK, loc="left"); ax.set_xlim(-0.025, 0.032)
     ax.set_xlabel("Log-loss gain over seed-only model (right = better)", fontsize=19); ax.grid(axis="x", color=GRID)
 axs[0].set_yticks(range(3)); axs[0].set_yticklabels([r[0] for r in rows]); axs[0].invert_yaxis()
